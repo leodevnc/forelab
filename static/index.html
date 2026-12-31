@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7fb">
+  <title>Forelab · 시계열 예측 실험</title>
+  <link rel="icon" href="/static/mark.svg">
+  <link rel="preload" href="/static/fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/icons.js"></script>
+  <script defer src="/static/chart.js"></script>
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-content">
+      <a class="brand" href="#lab"><img src="/static/mark.svg" alt="" width="32" height="32">Forelab</a>
+      <nav aria-label="주 메뉴">
+        <a id="lab-link" href="#lab" aria-current="page"><i data-icon="flask"></i>실험실</a>
+        <a id="history-link" href="#history"><i data-icon="history"></i>실험 기록</a>
+      </nav>
+      <div class="spacer"></div>
+      <span class="local" id="local"><span></span>로컬 실행 중</span>
+      <button class="plain" id="help" aria-label="사용 가이드"><i data-icon="help"></i><span>사용 가이드</span></button>
+    </div>
+  </header>
+  <main class="wrap">
+    <section id="lab">
+      <div class="page-title">
+        <div class="align title-group">
+          <h1>시계열 예측 실험</h1>
+          <button class="model" id="model"><i data-icon="cube"></i>Chronos-Bolt Tiny</button>
+        </div>
+        <div class="export">
+          <button id="export" class="outline" aria-expanded="false" aria-controls="export-menu" disabled>
+            <i data-icon="download"></i><span><span class="wide">결과 </span>내보내기</span><i data-icon="chevron"></i>
+          </button>
+          <div class="popover" id="export-menu" hidden>
+            <a id="csv" download><i data-icon="sheet"></i>예측 결과 <small>CSV</small></a>
+            <a id="json" download><i data-icon="code"></i>설정 및 지표 <small>JSON</small></a>
+            <a id="head" download><i data-icon="cube"></i>학습한 출력층 <small>Safetensors</small></a>
+          </div>
+        </div>
+      </div>
+      <div class="workspace">
+        <form class="card settings" id="settings">
+          <div class="line heading">
+            <h2><i data-icon="settings"></i>실험 설정</h2>
+            <button type="button" class="icon-btn" id="reset" title="기본 설정으로 초기화" aria-label="기본 설정으로 초기화"><i data-icon="reset"></i></button>
+          </div>
+          <fieldset id="fields" disabled>
+            <div class="field">
+              <div class="line">
+                <span class="label">데이터셋</span>
+                <button class="link" type="button" id="upload"><i data-icon="upload"></i>CSV 불러오기</button>
+              </div>
+              <button type="button" class="file" id="file-info" title="데이터 미리보기">
+                <span class="file-icon"><i data-icon="sheet"></i></span>
+                <span class="file-desc">
+                  <span class="align"><b id="filename">불러오는 중…</b><small id="sample-tag" hidden>샘플</small></span>
+                  <span class="sub" id="file-details"></span>
+                </span>
+                <i data-icon="right"></i>
+              </button>
+            </div>
+            <div class="split">
+              <label>시간 열<span class="select"><select id="time"></select><i data-icon="chevron"></i></span></label>
+              <label>예측 대상<span class="select"><select id="target"></select><i data-icon="chevron"></i></span></label>
+            </div>
+            <div class="split">
+              <label><span>입력 길이 <button class="hint" type="button" data-tip="한 번의 예측에 사용할 과거 관측값 수입니다. 16~2,048개를 입력할 수 있습니다." aria-label="입력 길이 설명"><i data-icon="info"></i></button></span>
+                <span class="control"><input id="context" type="number" min="16" max="2048" step="1" value="96" inputmode="numeric" required><span>스텝</span></span>
+              </label>
+              <label><span>예측 길이 <button class="hint" type="button" data-tip="앞으로 예측할 시점의 수입니다. 마지막 1~64개의 실제값은 검증에만 사용합니다." aria-label="예측 길이 설명"><i data-icon="info"></i></button></span>
+                <span class="control"><input id="horizon" type="number" min="1" max="64" step="1" value="24" inputmode="numeric" required><span>스텝</span></span>
+              </label>
+            </div>
+            <hr>
+            <h3>파인튜닝 <button class="hint" type="button" data-tip="매 실험마다 기본 모델의 출력층을 복사해 학습합니다. 나머지 가중치는 고정합니다." aria-label="파인튜닝 설명"><i data-icon="info"></i></button></h3>
+            <label><span>학습률 <button type="button" class="hint" data-tip="한 번에 가중치를 수정하는 크기입니다. 0.000001~0.001 사이에서 조절하세요." aria-label="학습률 설명"><i data-icon="info"></i></button></span>
+              <span class="control"><input id="lr" type="number" min="0.000001" max="0.001" value="0.0001" step="any" inputmode="decimal" required>
+                <button class="step" type="button" data-step="-1" data-for="lr" aria-label="학습률 줄이기"><i data-icon="minus"></i></button>
+                <button class="step" type="button" data-step="1" data-for="lr" aria-label="학습률 늘리기"><i data-icon="plus"></i></button>
+              </span>
+            </label>
+            <div class="split">
+              <label><span>에포크 <button type="button" class="hint" data-tip="학습 데이터를 반복해서 학습할 횟수입니다. 1~30회까지 실행할 수 있습니다." aria-label="에포크 설명"><i data-icon="info"></i></button></span>
+                <span class="control"><input id="epochs" type="number" min="1" max="30" value="3" required inputmode="numeric">
+                  <button class="step" type="button" data-step="-1" data-for="epochs" aria-label="에포크 줄이기"><i data-icon="minus"></i></button>
+                  <button class="step" type="button" data-step="1" data-for="epochs" aria-label="에포크 늘리기"><i data-icon="plus"></i></button>
+                </span>
+              </label>
+              <label><span>배치 크기 <button type="button" class="hint" data-tip="가중치를 갱신할 때 함께 처리하는 학습 구간의 개수입니다." aria-label="배치 크기 설명"><i data-icon="info"></i></button></span>
+                <span class="select"><select id="batch"><option>4</option><option>8</option><option>16</option><option selected>32</option><option>64</option></select><i data-icon="chevron"></i></span>
+              </label>
+            </div>
+          </fieldset>
+          <div class="run-block">
+            <p class="error" id="form-error" role="alert" hidden></p>
+            <div id="progress" hidden>
+              <div class="line"><span id="work-text"></span><b id="pct"></b></div>
+              <progress max="100" value="0"></progress>
+            </div>
+            <button type="submit" id="run" class="primary" disabled><i data-icon="play"></i>실험 실행</button>
+            <button type="button" id="cancel" class="outline" hidden><i data-icon="stop"></i>실험 중단</button>
+          </div>
+        </form>
+        <div class="results">
+          <section class="card chart-card" id="chart-card">
+            <div class="line chart-header">
+              <div>
+                <h2 id="chart-title">예측 결과</h2>
+                <p class="subtitle" id="chart-caption"></p>
+              </div>
+              <div class="align chart-actions">
+                <div class="switch" id="mode">
+                  <button type="button" data-mode="future" aria-pressed="true">미래 예측</button>
+                  <button type="button" data-mode="validation" aria-pressed="false">검증 구간</button>
+                </div>
+                <button id="expand" class="icon-btn" title="차트 확대" aria-label="차트 확대"><i data-icon="expand"></i></button>
+              </div>
+            </div>
+            <div class="plot" id="plot" tabindex="0" aria-label="시계열 차트. 좌우 방향키로 각 시점의 값을 확인할 수 있습니다."></div>
+            <div class="legend" id="legend">
+              <button data-key="actual" aria-pressed="true"><span></span>실제값</button>
+              <button data-key="base" aria-pressed="true"><span></span>기본 모델</button>
+              <button data-key="tuned" aria-pressed="true"><span></span>파인튜닝</button>
+              <button data-key="band" aria-pressed="true"><span></span>80% 예측 구간</button>
+            </div>
+          </section>
+          <section class="card metrics">
+            <div class="line">
+              <h2>검증 성능 <button class="hint" type="button" aria-label="검증 성능 설명" data-tip="학습에서 제외한 마지막 구간의 오차입니다. 화살표는 기본 모델에 비해 오차가 얼마나 변했는지 나타냅니다. 낮을수록 좋습니다."><i data-icon="info"></i></button></h2>
+              <button id="detail" class="plain"><i data-icon="activity"></i>학습 상세<i data-icon="right"></i></button>
+            </div>
+            <div class="scores" id="scores"></div>
+          </section>
+        </div>
+      </div>
+    </section>
+    <section id="history" hidden>
+      <div class="page-title">
+        <div class="align title-group"><h1>실험 기록</h1><span id="count"></span></div>
+        <button id="new-run" class="primary"><i data-icon="plus"></i>새 실험</button>
+      </div>
+      <div class="card table-wrap" id="records"></div>
+    </section>
+  </main>
+  <dialog id="dialog" aria-labelledby="modal-title">
+    <div class="line"><h2 id="modal-title"></h2><button class="icon-btn" aria-label="닫기" id="close"><i data-icon="x"></i></button></div>
+    <div id="content"></div>
+  </dialog>
+  <input id="picker" type="file" hidden accept=".csv,.tsv,text/csv,text/tab-separated-values">
+  <div id="hint-tip" role="tooltip" hidden></div>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

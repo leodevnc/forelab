@@ -1,0 +1,13 @@
+.venv/
+**/__pycache__/
+*.py[cod]
+.DS_Store
+local/
+*.csv
+*.tsv
+*.safetensors
+.env
+.env.*
+!models/chronos-bolt-tiny/model.safetensors
+!example/data.csv
+!example/head.safetensors
