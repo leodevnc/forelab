@@ -16,13 +16,13 @@ function curve(points) {
   return path;
 }
 
-function shortLabel(value, first, last, compact) {
+function shortLabel(value, first, last) {
   if (!/^\d{4}-\d\d-\d\d/.test(value)) return value;
   const sameDay = first.slice(0,10) === last.slice(0,10);
   const day = value.slice(5,10).replace('-', '/');
   if (value.length <= 10) return Number(last.slice(0,4))-Number(first.slice(0,4)) < 2 ? day : value.slice(0,7).replace('-', '.');
   if (sameDay) return value.slice(11, first.slice(0,16) === last.slice(0,16) ? 19 : 16);
-  return day + ' ' + value.slice(11, compact ? 13 : 16) + (compact ? '시' : '');
+  return day + ' ' + value.slice(11,16);
 }
 
 function axisRange(values, count) {
@@ -46,7 +46,7 @@ class ForecastChart {
   constructor(el) {
     this.el = el;
     this.hidden = new Set();
-    this.keys = {actual:'실제값', base:'기본 모델', tuned:'파인튜닝', band:'80% 예측 구간'};
+    this.keys = {actual:'Actual', base:'Base model', tuned:'Fine-tuned', band:'80% interval'};
     this.buttons = Array.from(document.querySelectorAll('#legend button'));
     this.buttons.forEach(btn => btn.onclick = () => {
       const key = btn.dataset.key;
@@ -88,7 +88,7 @@ class ForecastChart {
     }
     this.showPoint = null;
     if (!r.history) {
-      el.innerHTML = '<div class="empty">시간 열과 예측 대상을 확인해 주세요.</div>';
+      el.innerHTML = '<div class="empty">Check the time and target columns.</div>';
       return;
     }
     const future = this.mode === 'future' && !preview;
@@ -124,7 +124,7 @@ class ForecastChart {
     const desired = (n-1) / Math.max(2, Math.min(8, Math.floor((edge-left)/(compact ? 87 : 109))));
     const stride = [1,2,3,4,6,8,12,16,24,32,48,64,96].find(k=>k>=desired) || Math.ceil(desired);
     for (let i = 0; i < n; i+=stride) {
-      const label = shortLabel(labels[i],labels[0],labels[n-1],compact);
+      const label = shortLabel(labels[i],labels[0],labels[n-1]);
       const width = label.length*6.1;
       const tx = Math.min(W-width/2-2,Math.max(width/2+1,x(i)));
       svg += `<text x="${tx}" y="${H-6}" text-anchor="middle">${label}</text>`;
@@ -145,10 +145,10 @@ class ForecastChart {
       const predicted = key => [[x(before-1), y(actual[before-1])], ...pts(prediction[key],before)];
       if (visible('tuned')) svg += stroke(predicted('tuned'), 'stroke="var(--tuned)" stroke-width="2.9"');
       if (visible('base')) svg += stroke(predicted('base'), 'stroke="var(--base)" stroke-width="2.1" stroke-dasharray="5 5"');
-      const mark = Math.max(left+35,Math.min(edge-33,start));
+      const mark = Math.max(left+52,Math.min(edge-52,start));
       svg += `<line x1="${start}" x2="${start}" y1="${ceil}" y2="${floor}" stroke="#9989f7" stroke-width="1.3" stroke-dasharray="4 4"/>
-        <rect x="${mark-31}" y="5" width="62" height="23" rx="6" fill="#edeaff"/>
-        <text x="${mark}" y="20.5" text-anchor="middle" class="zone">${future?'예측':'검증'} 시작</text>`;
+        <rect x="${mark-50}" y="5" width="100" height="23" rx="6" fill="#edeaff"/>
+        <text x="${mark}" y="20.5" text-anchor="middle" class="zone">${future?'Forecast':'Validation'} starts</text>`;
     }
     el.innerHTML = svg + '</svg><div class="overlay" hidden><div class="hairline"></div><div class="readout"></div></div>';
     const overlay = this.overlay = el.querySelector('.overlay');

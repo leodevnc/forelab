@@ -17,13 +17,13 @@ class SeriesDataTests(unittest.TestCase):
         self.assertEqual(content, sample_csv())
         table = read_table(content)
         info = inspect_table(table)
-        self.assertEqual(info["columns"], ["시간", "방문자 수"])
+        self.assertEqual(info["columns"], ["Time", "Visitors"])
         self.assertEqual(info["rows"], 720)
         self.assertEqual(len(info["preview"]), 5)
         self.assertIsInstance(info["preview"][0][1], str)
         json.dumps(info, allow_nan=False)
         data = prepare(table, info["time"], info["target"])
-        self.assertEqual(data.frequency, "1시간")
+        self.assertEqual(data.frequency, "1 hour")
         self.assertEqual(data.labels[0], "2026-06-01 00:00")
         self.assertEqual(data.labels[-1], "2026-06-30 23:00")
         self.assertEqual(data.future(2), ["2026-07-01 00:00", "2026-07-01 01:00"])
@@ -38,7 +38,7 @@ class SeriesDataTests(unittest.TestCase):
         self.assertEqual(info["target"], "매출")
         data = prepare(table, "날짜", "매출")
         np.testing.assert_array_equal(data.values, [1000.5, 2000, 3000])
-        self.assertEqual(data.frequency, "1일")
+        self.assertEqual(data.frequency, "1 day")
         self.assertEqual(data.future(1), ["2024-03-02"])
 
     def test_row_numbers_and_quotes(self):
@@ -46,17 +46,17 @@ class SeriesDataTests(unittest.TestCase):
         self.assertEqual(inspect_table(table)["time"], "")
         result = prepare(table, "", "value")
         np.testing.assert_array_equal(result.values, [1234, -3.5, 100])
-        self.assertEqual(result.frequency, "1행")
+        self.assertEqual(result.frequency, "1 row")
         self.assertEqual(result.labels, ["1", "2", "3"])
         self.assertEqual(result.future(2), ["4", "5"])
 
     def test_calendar_intervals(self):
         cases = [
-            (["202401", "202402", "202403"], "1개월", ["2024-04-01", "2024-05-01"]),
-            (["20231130", "20231231", "20240131"], "1개월", ["2024-02-29", "2024-03-31"]),
-            (["2024-11-30", "2024-12-30", "2025-01-30"], "1개월", ["2025-02-28", "2025-03-30"]),
-            (["2024-03-01", "2024-03-08", "2024-03-15"], "1주", ["2024-03-22", "2024-03-29"]),
-            (["2024-03-01 23:15", "2024-03-01 23:30", "2024-03-01 23:45"], "15분",
+            (["202401", "202402", "202403"], "1 month", ["2024-04-01", "2024-05-01"]),
+            (["20231130", "20231231", "20240131"], "1 month", ["2024-02-29", "2024-03-31"]),
+            (["2024-11-30", "2024-12-30", "2025-01-30"], "1 month", ["2025-02-28", "2025-03-30"]),
+            (["2024-03-01", "2024-03-08", "2024-03-15"], "1 week", ["2024-03-22", "2024-03-29"]),
+            (["2024-03-01 23:15", "2024-03-01 23:30", "2024-03-01 23:45"], "15 minutes",
              ["2024-03-02 00:00", "2024-03-02 00:15"]),
         ]
         for times, frequency, future in cases:
@@ -69,14 +69,14 @@ class SeriesDataTests(unittest.TestCase):
         table = read_table(b"date,value\n2025-01-01,1\n,2\n2025-01-03,3")
         self.assertEqual(inspect_table(table)["time"], "date")
         for stamp in ["", "tomorrow", "2025-02-29", "2025-02-28"]:
-            with self.subTest(stamp=stamp), self.assertRaisesRegex(ValueError, "시간"):
+            with self.subTest(stamp=stamp), self.assertRaisesRegex(ValueError, "time column"):
                 dated(["2025-02-27", "2025-02-28", stamp])
-        with self.assertRaisesRegex(ValueError, "행 번호"):
+        with self.assertRaisesRegex(ValueError, "Row number"):
             dated(["2025-01-01", "2025-01-02", "2025-01-04"])
 
     def test_non_numeric_targets(self):
         for value in ["", "nan", "missing", "1e500", "-inf", '"1,23"']:
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "숫자"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "number"):
                 prepare(read_table(f"id,value\n1,1\n2,2\n3,{value}".encode()), "", "value")
 
     def test_input_errors(self):

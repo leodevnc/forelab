@@ -32,13 +32,13 @@ def _model():
 
 def _series(values, context, horizon, *, training):
     if not 16 <= context <= 2048 or not 1 <= horizon <= 64:
-        raise ValueError("입력 길이는 16~2048, 예측 길이는 1~64로 설정해 주세요.")
+        raise ValueError("Set the context to 16–2,048 steps and the forecast horizon to 1–64 steps.")
     data = torch.tensor(np.asarray(values), dtype=torch.float32)
     if data.ndim != 1 or not data.isfinite().all():
-        raise ValueError("결측값이나 무한대가 없는 숫자 열 하나를 선택해 주세요.")
+        raise ValueError("Choose one numeric column with no missing or infinite values.")
     minimum = context + 2 * horizon if training else context
     if len(data) < minimum:
-        raise ValueError(f"현재 설정에는 최소 {minimum}개의 관측값이 필요합니다.")
+        raise ValueError(f"These settings require at least {minimum} observations.")
     return data
 
 
@@ -64,7 +64,7 @@ def _training_data(model, train, context, horizon, progress):
         target, _ = model.instance_norm(block[:, context:], stats)
         features.append(vectors)
         targets.append(target)
-        progress(5 + 25 * (start + len(block)) // len(windows), "시계열 특징 추출 중")
+        progress(5 + 25 * (start + len(block)) // len(windows), "Extracting time series features")
     return torch.cat(features), torch.cat(targets)
 
 
@@ -85,7 +85,7 @@ def _forecast(model, head, history, horizon):
         outputs = layer(vectors).view(model.num_quantiles, -1)[:, :horizon]
         result = outputs * scale + loc
         if not result.isfinite().all():
-            raise ValueError("예측값을 계산할 수 없습니다. 데이터 범위를 확인해 주세요.")
+            raise ValueError("Could not compute the forecast. Check the range of your data.")
         return result
 
     base = quantiles(model.output_patch_embedding)
@@ -105,10 +105,10 @@ def run(
 ) -> dict:
     """Hold out one horizon, fit the head, then forecast from two time origins."""
     if not 1 <= epochs <= 30 or not 4 <= batch <= 64 or not 1e-6 <= lr <= 1e-3:
-        raise ValueError("에포크, 배치 크기 또는 학습률이 허용 범위를 벗어났습니다.")
+        raise ValueError("Check the number of epochs, batch size and learning rate.")
     data = _series(values, context, horizon, training=True)
     train = data[:-horizon]
-    progress(1, "기본 모델 불러오는 중")
+    progress(1, "Loading base model")
     model = _model()
     features, targets = _training_data(model, train, context, horizon, progress)
     # Keep dropout off for reproducible comparisons on small samples.
@@ -124,23 +124,23 @@ def run(
             optimizer.zero_grad(set_to_none=True)
             loss = _loss(head(features[indices]), targets[indices], model.quantiles)
             if not loss.isfinite():
-                raise ValueError("학습 손실을 계산할 수 없습니다. 데이터 범위를 확인해 주세요.")
+                raise ValueError("Could not compute training loss. Check the range of your data.")
             loss.backward()
             optimizer.step()
             total += loss.item() * len(indices)
             done += len(indices)
             percent = 30 + 64 * (epoch * count + done) // (epochs * count)
-            progress(percent, f"예측 헤드 학습 중 · {epoch + 1}/{epochs} 에포크")
+            progress(percent, f"Fine-tuning · Epoch {epoch + 1} of {epochs}")
         losses.append(total / count)
 
-    progress(96, "검증 구간과 미래 구간 예측 중")
+    progress(96, "Validating and forecasting")
     result = {
         "validation": _forecast(model, head, train[-context:], horizon),
         "future": _forecast(model, head, data[-context:], horizon),
         "losses": losses,
         "windows": count,
     }
-    progress(98, "학습한 예측 헤드 저장 중")
+    progress(98, "Saving fine-tuned head")
     save_file(
         head.state_dict(), output,
         metadata={"model": MODEL_DIR.name, "context": str(context), "horizon": str(horizon)},

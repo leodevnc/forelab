@@ -5,7 +5,7 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -54,19 +54,54 @@ class AppTest(unittest.TestCase):
         preview = self.upload("/api/inspect").get_json()
         data = preview["data"]
         self.assertEqual((data["name"], data["sample"], data["rows"]), ("매장.csv", False, 70))
-        self.assertEqual((data["time"], data["target"], data["frequency"]), ("날짜", "수량", "1일"))
+        self.assertEqual((data["time"], data["target"], data["frequency"]), ("날짜", "수량", "1 day"))
         self.assertEqual(preview["history"]["labels"][-1], "2026-03-11")
-        invalid = self.upload("/api/inspect", target="없는 열").get_json()
+        invalid = self.upload("/api/inspect", target="missing column").get_json()
         self.assertIn("warning", invalid)
         self.assertNotIn("history", invalid)
         self.assertFalse(app.RUNS.exists())
+
+    def test_bundled_example_matches_generator(self):
+        example = app.ROOT / "example"
+        raw = app.sample_csv()
+        self.assertEqual((example / "data.csv").read_bytes(), raw)
+        frame, data = app.dataset(raw, "visitors.csv", True, {})
+        series = app.prepare(frame, data["time"], data["target"])
+        data.update(frequency=series.frequency, start=series.labels[0], end=series.labels[-1])
+        self.assertEqual(json.loads((example / "result.json").read_text())["data"], data)
+
+    def test_legacy_intervals_keep_source_data_intact(self):
+        uid = "a" * 32
+        path = app.RUNS / uid / "result.json"
+        path.parent.mkdir(parents=True)
+        raw = json.dumps({
+            "id": uid, "created": "2026-06-01", "params": PARAMS, "scores": {},
+            "data": {"frequency": "15분", "time": "날짜", "target": "수량"},
+        }, ensure_ascii=False)
+        path.write_text(raw, encoding="utf8")
+        expected = {"frequency": "15 minutes", "time": "날짜", "target": "수량"}
+        self.assertEqual(self.client.get("/api/runs").get_json()[0]["data"], expected)
+        for url in (f"/api/runs/{uid}", f"/api/runs/{uid}/download/json"):
+            self.assertEqual(self.client.get(url).get_json()["data"], expected)
+        self.assertEqual(path.read_text(encoding="utf8"), raw)
+
+    def test_history_orders_experiments_completed_in_the_same_second(self):
+        ids = []
+        with patch("app.datetime") as clock:
+            for micros in (100000, 800000):
+                clock.now.return_value = datetime(2026, 6, 1, 10, 0, 0, micros)
+                ids.append(self.upload("/api/runs", **PARAMS).get_json()["id"])
+                self.assertEqual(self.wait_for_job()["state"], "done")
+        history = self.client.get("/api/runs").get_json()
+        self.assertGreater(history[0]["created"], history[1]["created"])
+        self.assertEqual([run["id"] for run in history], ids[::-1])
 
     def test_invalid_uploads_and_settings(self):
         self.assertEqual(self.upload("/api/inspect", b"x,x\n1,2").status_code, 400)
         with patch.object(app, "MAX_SIZE", 16):
             self.assertEqual(self.upload("/api/inspect").status_code, 413)
         for fields in [
-            {"target": "없는 열"}, {"context": 64}, {"horizon": 0}, {"batch": 65},
+            {"target": "missing column"}, {"context": 64}, {"horizon": 0}, {"batch": 65},
             {"epochs": "1.5"}, {"lr": "nan"}, {"lr": "0.01"},
         ]:
             with self.subTest(fields=fields):
@@ -111,8 +146,9 @@ class AppTest(unittest.TestCase):
         self.assertEqual(download("head"), (app.RUNS / uid / "head.safetensors").read_bytes())
         rows = list(csv.reader(io.StringIO(download("csv").decode("utf-8-sig"))))
         self.assertEqual(len(rows), 17)
-        self.assertEqual(rows[8][:2], ["검증", "2026-03-11"])
-        self.assertEqual(rows[9][:3], ["미래", "2026-03-12", ""])
+        self.assertEqual(rows[0], ["Period", "Time", "Actual", "Base model", "Fine-tuned", "P10", "P90"])
+        self.assertEqual(rows[8][:2], ["Validation", "2026-03-11"])
+        self.assertEqual(rows[9][:3], ["Future", "2026-03-12", ""])
         self.assertEqual(float(rows[9][4]), result["future"]["tuned"][0])
         self.assertEqual(self.client.delete(url, headers=HEADERS).status_code, 204)
         self.assertFalse((app.RUNS / uid).exists())
@@ -127,7 +163,7 @@ class AppTest(unittest.TestCase):
             output.write_bytes(b"partial")
             staged.set()
             release.wait(timeout=10)
-            progress(50, "학습 중")
+            progress(50, "Training")
 
         with patch("forecast.run", side_effect=paused_training):
             uid = self.upload("/api/runs", **PARAMS).get_json()["id"]

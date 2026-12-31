@@ -19,7 +19,7 @@ import numpy as np
 from werkzeug.exceptions import HTTPException
 from werkzeug.serving import make_server
 
-from series_data import inspect_table, prepare, read_table, sample_csv
+from series_data import english_frequency, inspect_table, prepare, read_table, sample_csv
 
 ROOT = Path(__file__).resolve().parent
 RUNS = ROOT / "local" / "runs"
@@ -60,8 +60,8 @@ def bad_input(exc):
 
 @app.errorhandler(HTTPException)
 def http_error(exc):
-    message = {413: "10MB 이하의 파일을 선택하세요.", 404: "실험 기록을 찾을 수 없습니다."}
-    return jsonify(error=message.get(exc.code, "요청을 처리할 수 없습니다.")), exc.code
+    message = {413: "Choose a file up to 10 MB.", 404: "Experiment not found."}
+    return jsonify(error=message.get(exc.code, "Could not process the request.")), exc.code
 
 
 def directory(uid):
@@ -76,7 +76,10 @@ def read_result(uid):
     path = directory(uid) / "result.json"
     if not path.is_file():
         abort(404)
-    return json.loads(path.read_text(encoding="utf8"))
+    result = json.loads(path.read_text(encoding="utf8"))
+    data = result["data"]
+    data["frequency"] = english_frequency(data["frequency"])
+    return result
 
 
 def source():
@@ -90,7 +93,7 @@ def source():
         return raw, filename, False
     uid = request.form.get("source", "sample")
     if uid == "sample":
-        return (DEMO / "data.csv").read_bytes(), "시간별 방문자.csv", True
+        return (DEMO / "data.csv").read_bytes(), "visitors.csv", True
     meta = read_result(uid)["data"]
     return (directory(uid) / "data.csv").read_bytes(), meta["name"], meta["sample"]
 
@@ -116,10 +119,10 @@ def options(form, rows):
                 raise ValueError
             params[key] = value
         except (TypeError, ValueError):
-            raise ValueError(f"설정 범위를 확인해 주세요. {key} ({low} ~ {high})") from None
+            raise ValueError(f"Set {key} to a value between {low} and {high}.") from None
     minimum = params["context"] + params["horizon"] * 2
     if rows < minimum:
-        raise ValueError(f"현재 설정에는 {minimum}행 이상 필요합니다. 입력 길이나 예측 길이를 줄이세요.")
+        raise ValueError(f"These settings require at least {minimum} rows. Shorten the context or forecast horizon.")
     return params
 
 
@@ -137,7 +140,7 @@ def observations(series, n):
 def compute(uid, raw, data, series, params, progress):
     """Only completed runs are visible. A cancelled run never replaces a checkpoint."""
     start = time.monotonic()
-    progress(1, "모델 준비 중")
+    progress(1, "Preparing model")
     import forecast
 
     horizon = params["horizon"]
@@ -149,7 +152,7 @@ def compute(uid, raw, data, series, params, progress):
         trained = forecast.run(series.values, **params, output=staging / "head.safetensors", progress=progress)
         scores = {key: metrics(series.values[-horizon:], trained["validation"][key]) for key in ("base", "tuned")}
         result = dict(
-            id=uid, created=datetime.now().astimezone().isoformat(timespec="seconds"),
+            id=uid, created=datetime.now().astimezone().isoformat(timespec="microseconds"),
             seconds=round(time.monotonic() - start, 2), model="amazon/chronos-bolt-tiny",
             data={**data, "frequency": series.frequency, "start": series.labels[0], "end": series.labels[-1]},
             params=params, history=observations(series, max(params["context"], 3*horizon, 72) + horizon),
@@ -159,7 +162,7 @@ def compute(uid, raw, data, series, params, progress):
         (staging / "result.json").write_text(
             json.dumps(result, ensure_ascii=False, allow_nan=False), encoding="utf8"
         )
-        progress(99, "결과 저장 중")
+        progress(99, "Saving results")
         staging.rename(path)
     finally:
         if staging.exists():
@@ -180,15 +183,15 @@ def train(uid, raw, data, series, params):
     try:
         compute(uid, raw, data, series, params, progress)
         with lock:
-            job.update(state="done", percent=100, message="실험 완료")
+            job.update(state="done", percent=100, message="Experiment complete")
     except Cancelled:
         with lock:
-            job.update(state="cancelled", message="실험을 중단했습니다.")
+            job.update(state="cancelled", message="Experiment canceled.")
     except Exception as exc:
         app.logger.exception("Training failed")
         with lock:
             job.update(state="error", message=str(exc) if isinstance(exc, ValueError)
-                       else "학습에 실패했습니다. 터미널에서 오류 내용을 확인하세요.")
+                       else "Training failed. Check the terminal for details.")
 
 
 @app.get("/")
@@ -240,10 +243,10 @@ def experiment():
     params = options(request.form, len(series.values))
     with lock:
         if job["state"] == "running":
-            return jsonify(error="다른 실험이 진행 중입니다."), 409
+            return jsonify(error="Another experiment is running."), 409
         uid = uuid4().hex
         job.clear()
-        job.update(id=uid, state="running", percent=0, message="데이터 준비 중")
+        job.update(id=uid, state="running", percent=0, message="Preparing data")
         threading.Thread(target=train, args=(uid, raw, data, series, params), daemon=True).start()
         return jsonify(job), 202
 
@@ -267,18 +270,21 @@ def download(uid, kind):
     result = read_result(uid)
     path = directory(uid)
     tag = "forelab-" + uid[:8]
-    if kind in ("head", "json"):
-        name = "head.safetensors" if kind == "head" else "result.json"
-        return send_file(path / name, as_attachment=True, download_name=tag + "-" + name)
+    if kind == "json":
+        output = jsonify(result)
+        output.headers["Content-Disposition"] = f'attachment; filename="{tag}-result.json"'
+        return output
+    if kind == "head":
+        return send_file(path / "head.safetensors", as_attachment=True, download_name=tag + "-head.safetensors")
     if kind == "data" and uid == "sample":
         return send_file(path / "data.csv", as_attachment=True, download_name="visitors.csv")
     if kind != "csv":
         abort(404)
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["구간", "시점", "실제값", "기본 모델", "파인튜닝", "P10", "P90"])
+    writer.writerow(["Period", "Time", "Actual", "Base model", "Fine-tuned", "P10", "P90"])
     h = result["params"]["horizon"]
-    for key, label in (("validation", "검증"), ("future", "미래")):
+    for key, label in (("validation", "Validation"), ("future", "Future")):
         block = result[key]
         obs = result["history"]
         dates = obs["labels"][-h:] if key == "validation" else result["dates"]
@@ -292,7 +298,7 @@ def download(uid, kind):
 def ensure_demo():
     if not (DEMO / "result.json").exists():
         raw = sample_csv()
-        frame, data = dataset(raw, "시간별 방문자.csv", True, {})
+        frame, data = dataset(raw, "visitors.csv", True, {})
         series = prepare(frame, data["time"], data["target"])
         compute("sample", raw, data, series, DEFAULTS, lambda *_: None)
 
@@ -316,7 +322,7 @@ def launch(port, open_browser):
             connection.close()
     server = make_server(host, port, app, threaded=True)
     url = f"http://{host}:{server.server_port}"
-    print(f"Forelab   {url}   (종료하려면 Ctrl+C)", flush=True)
+    print(f"Forelab   {url}   (Press Ctrl+C to stop)", flush=True)
     if open_browser:
         webbrowser.open(url)
     server.serve_forever()
